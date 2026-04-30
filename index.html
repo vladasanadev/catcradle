@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cat's Cradle Neon Hands</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030714;
+      font-family: Inter, Segoe UI, Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+    }
+
+    #hint {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 10;
+      color: #d6e8ff;
+      font-size: 13px;
+      letter-spacing: 0.2px;
+      background: rgba(2, 10, 22, 0.55);
+      border: 1px solid rgba(110, 200, 255, 0.3);
+      box-shadow: 0 0 20px rgba(0, 180, 255, 0.15);
+      border-radius: 8px;
+      padding: 8px 10px;
+      backdrop-filter: blur(4px);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="hint">Allow webcam access and show both hands.</div>
+
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/p5.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script>
+    const TIP_IDS = [4, 8, 12, 16, 20];
+    const allHands = { Left: null, Right: null };
+    let handPair = [];
+    const stringState = TIP_IDS.map(() => ({
+      x1: 0, y1: 0, x2: 0, y2: 0, vx1: 0, vy1: 0, vx2: 0, vy2: 0
+    }));
+
+    let video;
+    let hands;
+    let mpCamera;
+    let camReady = false;
+    let w = 1280;
+    let h = 720;
+    let hintEl;
+
+    function setup() {
+      pixelDensity(1);
+      createCanvas(windowWidth, windowHeight);
+      frameRate(60);
+      hintEl = document.getElementById("hint");
+
+      video = createCapture({
+        video: {
+          facingMode: "user",
+          width: { ideal: w },
+          height: { ideal: h }
+        },
+        audio: false
+      }, () => {
+        camReady = true;
+      });
+      video.size(w, h);
+      video.hide();
+
+      hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      });
+      hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.65
+      });
+      hands.onResults(onHandsResults);
+
+      mpCamera = new Camera(video.elt, {
+        onFrame: async () => {
+          if (!video?.elt?.videoWidth) return;
+          await hands.send({ image: video.elt });
+        },
+        width: w,
+        height: h
+      });
+      mpCamera.start();
+    }
+
+    function draw() {
+      background(3, 7, 20);
+      drawMirroredVideo();
+      drawFuturisticVignette();
+      drawFingerStrings();
+      drawLandmarks();
+      drawDetectionStatus();
+    }
+
+    function drawMirroredVideo() {
+      if (!camReady || !video || video.width === 0) return;
+      push();
+      translate(width, 0);
+      scale(-1, 1);
+      tint(120, 150, 210, 175);
+      image(video, 0, 0, width, height);
+      pop();
+      noTint();
+    }
+
+    function drawFuturisticVignette() {
+      noFill();
+      const ctx = drawingContext;
+      ctx.save();
+      const g = ctx.createRadialGradient(
+        width * 0.5, height * 0.5, height * 0.15,
+        width * 0.5, height * 0.5, height * 0.8
+      );
+      g.addColorStop(0, "rgba(5, 15, 35, 0.00)");
+      g.addColorStop(1, "rgba(0, 0, 0, 0.45)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+
+    function onHandsResults(results) {
+      allHands.Left = null;
+      allHands.Right = null;
+      handPair = [];
+
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) return;
+
+      for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+        const lm = results.multiHandLandmarks[i];
+        handPair.push(lm);
+        const handed = results.multiHandedness[i]?.label;
+        if (handed !== "Left" && handed !== "Right") continue;
+        allHands[handed] = lm;
+      }
+
+      // Prefer a stable left-to-right ordering in canvas space for string pairing.
+      handPair.sort((a, b) => toCanvasPoint(a[0]).x - toCanvasPoint(b[0]).x);
+      if (handPair.length > 2) handPair = handPair.slice(0, 2);
+    }
+
+    function toCanvasPoint(lm) {
+      return {
+        x: (1 - lm.x) * width,
+        y: lm.y * height
+      };
+    }
+
+    function drawLandmarks() {
+      const left = allHands.Left;
+      const right = allHands.Right;
+      if (!left && !right) return;
+
+      if (left) drawOneHand(left, color(0, 255, 255));
+      if (right) drawOneHand(right, color(255, 0, 255));
+    }
+
+    function drawOneHand(handLandmarks, c) {
+      const ctx = drawingContext;
+      noStroke();
+      for (let i = 0; i < handLandmarks.length; i++) {
+        const p = toCanvasPoint(handLandmarks[i]);
+        const isTip = TIP_IDS.includes(i);
+        const r = isTip ? 6.8 : 4.1;
+
+        ctx.save();
+        ctx.shadowBlur = isTip ? 24 : 14;
+        ctx.shadowColor = `rgba(${red(c)}, ${green(c)}, ${blue(c)}, 0.9)`;
+        fill(red(c), green(c), blue(c), isTip ? 220 : 145);
+        circle(p.x, p.y, r * 2);
+        ctx.restore();
+
+        fill(255, 245);
+        circle(p.x, p.y, isTip ? 3.2 : 2.0);
+      }
+    }
+
+    function drawFingerStrings() {
+      if (handPair.length < 2) return;
+      const left = handPair[0];
+      const right = handPair[1];
+
+      const ctx = drawingContext;
+      for (let i = 0; i < TIP_IDS.length; i++) {
+        const id = TIP_IDS[i];
+        const lp = toCanvasPoint(left[id]);
+        const rp = toCanvasPoint(right[id]);
+
+        const s = stringState[i];
+        springPoint(s, lp, rp, 0.22, 0.76);
+        const d = dist(s.x1, s.y1, s.x2, s.y2);
+        const tension = constrain(map(d, 40, width * 0.7, 0, 1), 0, 1);
+        const strokeW = lerp(3.0, 7.2, tension);
+
+        const grad = ctx.createLinearGradient(s.x1, s.y1, s.x2, s.y2);
+        grad.addColorStop(0, "rgba(0, 255, 255, 0.93)");
+        grad.addColorStop(0.5, "rgba(255, 0, 255, 0.96)");
+        grad.addColorStop(1, "rgba(255, 240, 0, 0.92)");
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = strokeW;
+        ctx.lineCap = "round";
+        ctx.shadowBlur = 24 + tension * 24;
+        ctx.shadowColor = "rgba(190, 245, 255, 1)";
+        ctx.beginPath();
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+        ctx.stroke();
+
+        // Bright inner core for clearly visible "string" lines.
+        ctx.shadowBlur = 6;
+        ctx.strokeStyle = "rgba(255,255,255,0.92)";
+        ctx.lineWidth = Math.max(1.5, strokeW * 0.24);
+        ctx.beginPath();
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function drawDetectionStatus() {
+      if (!hintEl) return;
+      if (!camReady) {
+        hintEl.textContent = "Waiting for camera permission...";
+        return;
+      }
+      if (handPair.length < 2) {
+        hintEl.textContent = `Detected hands: ${handPair.length}/2. Show both hands for strings.`;
+      } else {
+        hintEl.textContent = "2 hands detected. Strings active.";
+      }
+    }
+
+    function springPoint(state, leftTarget, rightTarget, stiffness, damping) {
+      if (state.x1 === 0 && state.y1 === 0 && state.x2 === 0 && state.y2 === 0) {
+        state.x1 = leftTarget.x;
+        state.y1 = leftTarget.y;
+        state.x2 = rightTarget.x;
+        state.y2 = rightTarget.y;
+        return;
+      }
+
+      // 2-point spring smoothing: gives subtle elastic lag without heavy physics cost.
+      const ax1 = (leftTarget.x - state.x1) * stiffness;
+      const ay1 = (leftTarget.y - state.y1) * stiffness;
+      const ax2 = (rightTarget.x - state.x2) * stiffness;
+      const ay2 = (rightTarget.y - state.y2) * stiffness;
+
+      state.vx1 = (state.vx1 + ax1) * damping;
+      state.vy1 = (state.vy1 + ay1) * damping;
+      state.vx2 = (state.vx2 + ax2) * damping;
+      state.vy2 = (state.vy2 + ay2) * damping;
+
+      state.x1 += state.vx1;
+      state.y1 += state.vy1;
+      state.x2 += state.vx2;
+      state.y2 += state.vy2;
+    }
+
+    function windowResized() {
+      resizeCanvas(windowWidth, windowHeight);
+    }
+  </script>
+</body>
+</html>
